@@ -276,3 +276,70 @@ def test_missing_or_invalid_ignore_files_raise_without_creating_output(
     with pytest.raises(TypeError, match="sequence of paths"):
         exporter.run(exclude_from_files=str(valid_ignore))  # type: ignore[arg-type]
     assert not output_file.exists()
+
+
+def test_list_entries_flat_and_tree_prune_empty_dirs_without_writing_output(
+    tmp_path: Path,
+) -> None:
+    repo_dir = tmp_path / "my_project"
+    repo_dir.mkdir()
+    (repo_dir / "README.md").write_text("# Docs\n", encoding="utf-8")
+
+    src_dir = repo_dir / "src"
+    src_dir.mkdir()
+    (src_dir / "app.py").write_text("print('app')\n", encoding="utf-8")
+
+    utils_dir = src_dir / "utils"
+    utils_dir.mkdir()
+    (utils_dir / "helpers.py").write_text("def ok(): pass\n", encoding="utf-8")
+
+    # Directory containing only filtered-out files and a nested empty dir
+    assets_dir = repo_dir / "assets"
+    assets_dir.mkdir()
+    (assets_dir / "logo.png").write_bytes(b"\x89PNG")
+    (assets_dir / "empty_nested").mkdir()
+
+    # Pre-existing default output file should stay untouched and excluded
+    existing_dump = repo_dir / DEFAULT_OUTPUT_FILENAME
+    existing_dump.write_text("existing-dump-content\n", encoding="utf-8")
+
+    exporter = ProjectSourceExporter(str(repo_dir))
+
+    flat_listing = exporter.list_entries(
+        allowed_extensions=["py", "md", "txt"],
+        as_tree=False,
+    )
+    assert flat_listing == "\n".join(
+        [
+            "README.md",
+            "src/app.py",
+            "src/utils/helpers.py",
+        ]
+    )
+
+    tree_listing = exporter.list_entries(
+        allowed_extensions=["py", "md", "txt"],
+        as_tree=True,
+    )
+    assert tree_listing == "\n".join(
+        [
+            "my_project/",
+            "├── README.md",
+            "└── src/",
+            "    ├── app.py",
+            "    └── utils/",
+            "        └── helpers.py",
+        ]
+    )
+    assert existing_dump.read_text(encoding="utf-8") == "existing-dump-content\n"
+
+
+def test_list_entries_returns_empty_string_when_nothing_matches(tmp_path: Path) -> None:
+    (tmp_path / "notes.md").write_text("# Only markdown\n", encoding="utf-8")
+    output_file = tmp_path / "snapshot.txt"
+
+    exporter = ProjectSourceExporter(str(tmp_path), str(output_file))
+
+    assert exporter.list_entries(allowed_extensions=["py"], as_tree=False) == ""
+    assert exporter.list_entries(allowed_extensions=["py"], as_tree=True) == ""
+    assert not output_file.exists()
