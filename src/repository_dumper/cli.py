@@ -77,14 +77,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     args_parser.add_argument(
-        "--exclude-from-file",
-        dest="exclude_from_file",
-        action="store",
+        "--exclude-from-files",
+        dest="exclude_from_files",
+        action="extend",
         type=str,
+        nargs="+",
         required=False,
         help=(
-            "Path to a .gitignore-style file specifying patterns to exclude "
-            "(if the filename is '.gitignore', the '.git' directory is excluded automatically)"
+            "One or more paths to .gitignore-style files specifying patterns to exclude, "
+            "evaluated in order so later files override earlier ones "
+            "(if any filename is '.gitignore', the '.git' directory is excluded automatically)"
         ),
     )
 
@@ -105,7 +107,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             exclude_extensions=args.exclude_extensions,
             exclude_files=args.exclude_files,
             exclude_folders=args.exclude_folders,
-            exclude_from_file=args.exclude_from_file,
+            exclude_from_files=args.exclude_from_files,
         )
     except (FileNotFoundError, IsADirectoryError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

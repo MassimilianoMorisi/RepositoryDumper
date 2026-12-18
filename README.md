@@ -11,7 +11,7 @@ It recursively scans a project directory and writes all source files into one ou
 - Recursive directory traversal
 - File filtering by allowed extensions
 - Exclusion of specific extensions, files, and folders
-- `.gitignore`-style exclusion file support (with automatic `.git/` exclusion for `.gitignore`)
+- Multiple `.gitignore`-style exclusion files with ordered override precedence (automatic `.git/` exclusion when `.gitignore` is included)
 - Structured snapshot output format
 - Lightweight CLI tool
 - Stable formatting for programmatic parsing and LLM usage
@@ -59,7 +59,7 @@ It recursively scans a project directory and writes all source files into one ou
 2. Install `repo-dump` directly from GitHub:
 
    ```bash
-   pipx install git+https://github.com/MassimilianoMorisi/RepositoryDumper.git
+   pipx install git+[https://github.com/MassimilianoMorisi/RepositoryDumper.git](https://github.com/MassimilianoMorisi/RepositoryDumper.git)
    ```
 
 ### Option 2: Install with `uv`
@@ -67,13 +67,13 @@ It recursively scans a project directory and writes all source files into one ou
 If you use `uv` (which can also manage Python 3.10+ automatically):
 
 ```bash
-uv tool install git+https://github.com/MassimilianoMorisi/RepositoryDumper.git
+uv tool install git+[https://github.com/MassimilianoMorisi/RepositoryDumper.git](https://github.com/MassimilianoMorisi/RepositoryDumper.git)
 ```
 
 Or run `repo-dump` once without installing it permanently:
 
 ```bash
-uvx --from git+https://github.com/MassimilianoMorisi/RepositoryDumper.git repo-dump
+uvx --from git+[https://github.com/MassimilianoMorisi/RepositoryDumper.git](https://github.com/MassimilianoMorisi/RepositoryDumper.git) repo-dump
 ```
 
 ### Verify Installation
@@ -88,7 +88,7 @@ repo-dump --help
 
 * **With `pipx`:**
   ```bash
-  pipx install --force git+https://github.com/MassimilianoMorisi/RepositoryDumper.git
+  pipx install --force git+[https://github.com/MassimilianoMorisi/RepositoryDumper.git](https://github.com/MassimilianoMorisi/RepositoryDumper.git)
   ```
 * **With `uv`:**
   ```bash
@@ -145,13 +145,13 @@ repo-dump --exclude-extensions pyc md --exclude-folders .git node_modules --excl
 Exclude paths using a `.gitignore` file (automatically excludes `.git/` as well):
 
 ```bash
-repo-dump --exclude-from-file .gitignore
+repo-dump --exclude-from-files .gitignore
 ```
 
-Exclude paths using a custom ignore file combined with extension filters:
+Combine multiple ignore files (evaluated in order, so later files override earlier ones):
 
 ```bash
-repo-dump -e py toml --exclude-from-file .dumpignore -o snapshot.txt
+repo-dump -e py toml --exclude-from-files .gitignore .dumpignore -o snapshot.txt
 ```
 
 ---
@@ -192,7 +192,7 @@ path/to/file.py
 To contribute or run the test suite locally, clone the repository into an isolated virtual environment:
 
 ```bash
-git clone https://github.com/MassimilianoMorisi/RepositoryDumper.git
+git clone [https://github.com/MassimilianoMorisi/RepositoryDumper.git](https://github.com/MassimilianoMorisi/RepositoryDumper.git)
 cd RepositoryDumper
 python -m venv .venv
 ```
@@ -221,4 +221,5 @@ python -m pytest
 * When `-o` / `--output-file` is omitted, the dump is written to `<root_dir>/repo_dump.txt` and automatically excluded from being dumped into itself
 * Extension filters (`-e` / `--allowed-extensions`, `--exclude-extensions`) are case-insensitive and accept dotless extensions (e.g., `py java`) as well as dot-prefixed ones (e.g., `.py .java`)
 * `.gitignore`-style ignore files support comments (`#`), blank lines, globs, directory patterns, root-anchored paths, and negation (`!`)
+* Multiple ignore files passed to `--exclude-from-files` are evaluated in the order provided so later files override earlier rules (matching standard `.gitignore` last-rule-wins semantics); consistent with Git, a file cannot be re-included if a parent directory has already been excluded
 * Output is appended in a structured sequential format

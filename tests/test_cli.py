@@ -24,8 +24,9 @@ def test_parse_long_flags() -> None:
             "--exclude-folders",
             ".git",
             "node_modules",
-            "--exclude-from-file",
+            "--exclude-from-files",
             ".gitignore",
+            ".dumpignore",
         ]
     )
 
@@ -35,7 +36,22 @@ def test_parse_long_flags() -> None:
     assert args.exclude_extensions == ["pyc"]
     assert args.exclude_files == ["secrets.json"]
     assert args.exclude_folders == [".git", "node_modules"]
-    assert args.exclude_from_file == ".gitignore"
+    assert args.exclude_from_files == [".gitignore", ".dumpignore"]
+
+
+def test_parse_repeated_exclude_from_files_extends_list() -> None:
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "--exclude-from-files",
+            ".gitignore",
+            "--exclude-from-files",
+            ".dumpignore",
+            ".localignore",
+        ]
+    )
+
+    assert args.exclude_from_files == [".gitignore", ".dumpignore", ".localignore"]
 
 
 def test_parse_short_flags_and_defaults() -> None:
@@ -48,7 +64,7 @@ def test_parse_short_flags_and_defaults() -> None:
     assert args.exclude_extensions is None
     assert args.exclude_files is None
     assert args.exclude_folders is None
-    assert args.exclude_from_file is None
+    assert args.exclude_from_files is None
 
 
 def test_parse_defaults_when_no_args_provided() -> None:
@@ -61,7 +77,7 @@ def test_parse_defaults_when_no_args_provided() -> None:
     assert args.exclude_extensions is None
     assert args.exclude_files is None
     assert args.exclude_folders is None
-    assert args.exclude_from_file is None
+    assert args.exclude_from_files is None
 
 
 def test_main_defaults_to_current_working_directory(
@@ -111,7 +127,7 @@ def test_main_runs_with_all_flags(tmp_path: Path) -> None:
             "secret.py",
             "--exclude-folders",
             "ignored_dir",
-            "--exclude-from-file",
+            "--exclude-from-files",
             str(ignore_file),
         ]
     )
@@ -124,13 +140,46 @@ def test_main_runs_with_all_flags(tmp_path: Path) -> None:
     assert "print('no')" not in result
 
 
+def test_main_exclude_from_multiple_files_precedence(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    (repo_dir / "keep.log").write_text("KEEP_LOG\n", encoding="utf-8")
+    (repo_dir / "drop.log").write_text("DROP_LOG\n", encoding="utf-8")
+    (repo_dir / "extra.tmp").write_text("DROP_TMP\n", encoding="utf-8")
+
+    ignore_base = tmp_path / ".gitignore"
+    ignore_base.write_text("*.log\n", encoding="utf-8")
+
+    ignore_override = tmp_path / ".dumpignore"
+    ignore_override.write_text("!keep.log\n*.tmp\n", encoding="utf-8")
+
+    output_file = tmp_path / "snapshot.txt"
+
+    main(
+        [
+            "-r",
+            str(repo_dir),
+            "-o",
+            str(output_file),
+            "--exclude-from-files",
+            str(ignore_base),
+            str(ignore_override),
+        ]
+    )
+
+    result = output_file.read_text(encoding="utf-8")
+    assert "KEEP_LOG" in result
+    assert "DROP_LOG" not in result
+    assert "DROP_TMP" not in result
+
+
 def test_main_exits_with_error_on_missing_ignore_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     missing_file = tmp_path / "missing.gitignore"
 
     with pytest.raises(SystemExit) as exc_info:
-        main(["-r", str(tmp_path), "--exclude-from-file", str(missing_file)])
+        main(["-r", str(tmp_path), "--exclude-from-files", str(missing_file)])
 
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
