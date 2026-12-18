@@ -30,5 +30,6 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Project default output
-repo_dump.txt
+# Project dump outputs and local test snapshots
+*repo_dump*
+*_dump*.txt

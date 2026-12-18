@@ -3,7 +3,11 @@ import json
 
 import pytest
 
-from repository_dumper import DEFAULT_CONFIG_FILENAME, DEFAULT_OUTPUT_FILENAME
+from repository_dumper import (
+    DEFAULT_CONFIG_FILENAME,
+    DEFAULT_OUTPUT_FILENAME,
+    __version__,
+)
 from repository_dumper.cli import build_parser, main
 
 
@@ -398,3 +402,15 @@ def test_main_exits_with_error_on_missing_ignore_file(
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
     assert "Ignore file not found" in captured.err
+
+
+@pytest.mark.parametrize("flag", ["-v", "--version"])
+def test_main_prints_version_and_exits(
+    flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main([flag])
+
+    assert exc_info.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"repo-dump {__version__}\n"
