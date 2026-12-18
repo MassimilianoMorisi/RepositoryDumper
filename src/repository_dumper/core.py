@@ -4,7 +4,7 @@ RepositoryDumper core engine
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Protocol, Sequence, Set, Union
+from typing import List, Optional, Protocol, Sequence, Set, Tuple, Union
 import os
 
 from pathspec import GitIgnoreSpec
@@ -47,7 +47,9 @@ class IgnoreRuleMatcher:
         self.__exclude_git_dir: bool = exclude_git_dir
 
     @classmethod
-    def from_file(cls, ignore_file: Union[str, Path]) -> "IgnoreRuleMatcher":
+    def __read_ignore_lines(
+        cls, ignore_file: Union[str, Path]
+    ) -> Tuple[Path, List[str]]:
         ignore_path: Path = Path(ignore_file)
 
         if not ignore_path.exists():
@@ -67,9 +69,34 @@ class IgnoreRuleMatcher:
         except OSError as exc:
             raise OSError(f"Unable to read ignore file '{ignore_path}': {exc}") from exc
 
-        spec: GitIgnoreSpec = GitIgnoreSpec.from_lines(raw_content.splitlines())
-        exclude_git_dir: bool = ignore_path.name == ".gitignore"
+        return ignore_path, raw_content.splitlines()
 
+    @classmethod
+    def from_file(cls, ignore_file: Union[str, Path]) -> "IgnoreRuleMatcher":
+        return cls.from_files([ignore_file])
+
+    @classmethod
+    def from_files(
+        cls, ignore_files: Sequence[Union[str, Path]]
+    ) -> "IgnoreRuleMatcher":
+        """Load one or more ignore files in order (later files override earlier ones)."""
+        if isinstance(ignore_files, (str, Path)):
+            raise TypeError(
+                "'ignore_files' must be a sequence of file paths, not a single path"
+            )
+
+        combined_lines: List[str] = []
+        exclude_git_dir: bool = False
+
+        for ignore_file in ignore_files:
+            ignore_path: Path
+            lines: List[str]
+            ignore_path, lines = cls.__read_ignore_lines(ignore_file)
+            combined_lines.extend(lines)
+            if ignore_path.name == ".gitignore":
+                exclude_git_dir = True
+
+        spec: GitIgnoreSpec = GitIgnoreSpec.from_lines(combined_lines)
         return cls(spec=spec, exclude_git_dir=exclude_git_dir)
 
     def is_ignored(self, relative_posix_path: str, is_dir: bool = False) -> bool:
@@ -114,7 +141,9 @@ class DirectoryWalker:
         sub_items: List[DirectoryNode] = list()
         for entry in sorted(os.listdir(path)):
             entry_path: str = os.path.join(path, entry)
-            item: Union[DirectoryNode, None] = self.__get_directory_tree_recursively(entry_path)
+            item: Union[DirectoryNode, None] = self.__get_directory_tree_recursively(
+                entry_path
+            )
             if item:
                 sub_items.append(item)
 
@@ -185,7 +214,9 @@ class ExportWriter:
     def append_formatted_data_to_file(
         cls, output_file: str, root_dir_name: str, filepath: str
     ) -> None:
-        formatted_content: Union[str, None] = cls.__get_formatted_block(root_dir_name, filepath)
+        formatted_content: Union[str, None] = cls.__get_formatted_block(
+            root_dir_name, filepath
+        )
         if not formatted_content:
             return
 
@@ -292,20 +323,30 @@ class ProjectSourceExporter:
         exclude_extensions: Optional[Sequence[str]] = None,
         exclude_files: Optional[List[str]] = None,
         exclude_folders: Optional[List[str]] = None,
-        exclude_from_file: Optional[Union[str, Path]] = None,
+        exclude_from_files: Optional[Sequence[Union[str, Path]]] = None,
     ) -> None:
         """Scan the root directory and write matching files to the output file.
 
         `allowed_extensions` and `exclude_extensions` are case-insensitive and
         accept dotless values (e.g., `["py", "java"]`) as well as dot-prefixed
         values (e.g., `[".py", ".java"]`) and compound extensions (e.g., `"d.ts"`).
+
+        `exclude_from_files` accepts one or more .gitignore-style files evaluated
+        in order so later files override earlier ones.
         """
+        if exclude_from_files is not None and isinstance(exclude_from_files, (str, Path)):
+            raise TypeError(
+                "'exclude_from_files' must be a sequence of paths, not a single path"
+            )
+
         self.__allowed_extensions = self.__normalize_extensions(allowed_extensions)
         self.__exclude_extensions = self.__normalize_extensions(exclude_extensions)
         self.__exclude_files = exclude_files
         self.__exclude_folders = exclude_folders
         self.__ignore_matcher = (
-            IgnoreRuleMatcher.from_file(exclude_from_file) if exclude_from_file else None
+            IgnoreRuleMatcher.from_files(exclude_from_files)
+            if exclude_from_files
+            else None
         )
 
         open(self.__output_file, "w", encoding=DEFAULT_ENCODING).close()
