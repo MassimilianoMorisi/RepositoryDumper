@@ -1,9 +1,15 @@
 from pathlib import Path
+import json
 
 import pytest
 
-from repository_dumper import DEFAULT_OUTPUT_FILENAME
+from repository_dumper import DEFAULT_CONFIG_FILENAME, DEFAULT_OUTPUT_FILENAME
 from repository_dumper.cli import build_parser, main
+
+
+@pytest.fixture(autouse=True)
+def _isolate_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
 
 
 def test_parse_long_flags() -> None:
@@ -29,6 +35,9 @@ def test_parse_long_flags() -> None:
             ".dumpignore",
             "--list-only",
             "--tree",
+            "--config",
+            "custom.json",
+            "--save-config",
         ]
     )
 
@@ -41,6 +50,9 @@ def test_parse_long_flags() -> None:
     assert args.exclude_from_files == [".gitignore", ".dumpignore"]
     assert args.list_only is True
     assert args.tree is True
+    assert args.config_file == "custom.json"
+    assert args.no_config is False
+    assert args.save_config is True
 
 
 def test_parse_repeated_exclude_from_files_extends_list() -> None:
@@ -69,30 +81,33 @@ def test_parse_short_flags_and_defaults() -> None:
     assert args.exclude_files is None
     assert args.exclude_folders is None
     assert args.exclude_from_files is None
-    assert args.list_only is False
-    assert args.tree is False
+    assert args.list_only is None
+    assert args.tree is None
+    assert args.config_file is None
+    assert args.no_config is False
+    assert args.save_config is False
 
 
 def test_parse_defaults_when_no_args_provided() -> None:
     parser = build_parser()
     args = parser.parse_args([])
 
-    assert args.root_dir == "."
+    assert args.root_dir is None
     assert args.output_file is None
     assert args.allowed_extensions is None
     assert args.exclude_extensions is None
     assert args.exclude_files is None
     assert args.exclude_folders is None
     assert args.exclude_from_files is None
-    assert args.list_only is False
-    assert args.tree is False
+    assert args.list_only is None
+    assert args.tree is None
+    assert args.config_file is None
+    assert args.no_config is False
+    assert args.save_config is False
 
 
-def test_main_defaults_to_current_working_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_main_defaults_to_current_working_directory(tmp_path: Path) -> None:
     (tmp_path / "app.py").write_text("print('cwd')\n", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
 
     main([])
 
@@ -238,11 +253,9 @@ def test_main_list_only_flat_and_tree_modes(
 
 def test_main_list_only_tree_with_default_cwd(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "app.py").write_text("print('hi')\n", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
 
     main(["--list-only", "--tree"])
 
@@ -260,6 +273,118 @@ def test_main_tree_without_list_only_exits_with_usage_error(
     assert exc_info.value.code == 2
     captured = capsys.readouterr()
     assert "--tree can only be used together with --list-only" in captured.err
+
+
+def test_main_save_config_without_running_and_autoload(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "keep.py").write_text("KEEP_PY = True\n", encoding="utf-8")
+    (tmp_path / "skip.md").write_text("# skip\n", encoding="utf-8")
+
+    main(["-e", "py", "-o", "saved_snapshot.txt", "--save-config"])
+
+    config_file = tmp_path / DEFAULT_CONFIG_FILENAME
+    snapshot_file = tmp_path / "saved_snapshot.txt"
+    assert config_file.exists()
+    assert not snapshot_file.exists()
+
+    captured = capsys.readouterr()
+    assert f"Configuration saved to {DEFAULT_CONFIG_FILENAME}" in captured.out
+
+    saved_data = json.loads(config_file.read_text(encoding="utf-8"))
+    assert saved_data == {
+        "root_dir": ".",
+        "output_file": "saved_snapshot.txt",
+        "allowed_extensions": ["py"],
+    }
+
+    # Running with no flags auto-loads .repo-dump.json
+    main([])
+    assert snapshot_file.exists()
+    result = snapshot_file.read_text(encoding="utf-8")
+    assert "KEEP_PY = True" in result
+    assert "# skip" not in result
+
+
+def test_main_cli_flags_override_config_and_no_config_ignores_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "app.py").write_text("PY_DATA\n", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("MD_DATA\n", encoding="utf-8")
+
+    config_file = tmp_path / DEFAULT_CONFIG_FILENAME
+    config_file.write_text(
+        json.dumps(
+            {
+                "allowed_extensions": ["py"],
+                "output_file": "from_config.txt",
+                "list_only": True,
+                "tree": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Auto-loaded config runs in tree list-only mode
+    main([])
+    captured_tree = capsys.readouterr()
+    assert captured_tree.out == "./\n└── app.py\n"
+    assert not (tmp_path / "from_config.txt").exists()
+
+    # CLI flags override config (--no-list-only disables list-only & inherited tree)
+    main(["--no-list-only", "-e", "md", "-o", "from_cli.txt"])
+    cli_output = tmp_path / "from_cli.txt"
+    assert cli_output.exists()
+    cli_result = cli_output.read_text(encoding="utf-8")
+    assert "MD_DATA" in cli_result
+    assert "PY_DATA" not in cli_result
+
+    # --no-config ignores .repo-dump.json completely
+    main(["--no-config", "-o", "no_cfg.txt"])
+    no_cfg_result = (tmp_path / "no_cfg.txt").read_text(encoding="utf-8")
+    assert "PY_DATA" in no_cfg_result
+    assert "MD_DATA" in no_cfg_result
+
+
+def test_main_explicit_config_save_and_load(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "module.py").write_text("MOD = 1\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("TXT = 1\n", encoding="utf-8")
+
+    custom_cfg = tmp_path / "configs" / "python_only.json"
+    main(["--config", str(custom_cfg), "-e", "py", "--list-only", "--save-config"])
+    assert custom_cfg.exists()
+    capsys.readouterr()
+
+    main(["--config", str(custom_cfg)])
+    captured = capsys.readouterr()
+    assert captured.out == "module.py\n"
+
+
+def test_main_config_flag_conflicts_and_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc_conflict_1:
+        main(["--config", "a.json", "--no-config"])
+    assert exc_conflict_1.value.code == 2
+    assert "--config and --no-config" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as exc_conflict_2:
+        main(["--save-config", "--no-config"])
+    assert exc_conflict_2.value.code == 2
+    assert "--save-config and --no-config" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as exc_invalid_save:
+        main(["--tree", "--save-config"])
+    assert exc_invalid_save.value.code == 2
+    assert "--tree can only be used together with --list-only" in capsys.readouterr().err
+    assert not (tmp_path / DEFAULT_CONFIG_FILENAME).exists()
+
+    with pytest.raises(SystemExit) as exc_missing_cfg:
+        main(["--config", str(tmp_path / "missing.json")])
+    assert exc_missing_cfg.value.code == 1
+    assert "Config file not found" in capsys.readouterr().err
 
 
 def test_main_exits_with_error_on_missing_ignore_file(
