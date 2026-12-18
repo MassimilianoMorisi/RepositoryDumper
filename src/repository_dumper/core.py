@@ -125,19 +125,23 @@ class DirectoryWalker:
         self.__is_dir_valid: DirValidator = is_dir_valid or (lambda path: True)
         self.__node_visitor: NodeVisitor = lambda node: None
 
+    @staticmethod
+    def __resolve_node_name(path: str) -> str:
+        return Path(path).name or path
+
     def __get_directory_tree_recursively(self, path: str) -> Union[DirectoryNode, None]:
         is_file: bool = os.path.isfile(path)
 
         if is_file:
             if self.__is_file_valid(path):
-                return DirectoryNode(os.path.basename(path), path, is_file)
+                return DirectoryNode(self.__resolve_node_name(path), path, is_file)
 
             return None
 
         if not self.__is_dir_valid(path):
             return None
 
-        directory_name: str = os.path.basename(path)
+        directory_name: str = self.__resolve_node_name(path)
         sub_items: List[DirectoryNode] = list()
         for entry in sorted(os.listdir(path)):
             entry_path: str = os.path.join(path, entry)
@@ -152,6 +156,37 @@ class DirectoryWalker:
     def __load_directory_tree(self) -> None:
         if not self.__root_node:
             self.__root_node = self.__get_directory_tree_recursively(self.__root_dir)
+
+    @classmethod
+    def __prune_empty_dirs(cls, node: DirectoryNode) -> Optional[DirectoryNode]:
+        if node.is_file:
+            return DirectoryNode(name=node.name, path=node.path, is_file=True)
+
+        pruned_children: List[DirectoryNode] = []
+        for child in (node.sub_items or []):
+            pruned_child: Optional[DirectoryNode] = cls.__prune_empty_dirs(child)
+            if pruned_child is not None:
+                pruned_children.append(pruned_child)
+
+        if not pruned_children:
+            return None
+
+        return DirectoryNode(
+            name=node.name,
+            path=node.path,
+            is_file=False,
+            sub_items=pruned_children,
+        )
+
+    def build_tree(self, prune_empty_dirs: bool = False) -> Optional[DirectoryNode]:
+        self.__load_directory_tree()
+        if self.__root_node is None:
+            return None
+
+        if prune_empty_dirs:
+            return self.__prune_empty_dirs(self.__root_node)
+
+        return self.__root_node
 
     def __walk_recursively(self, node: DirectoryNode) -> None:
         if node.is_file:
@@ -169,6 +204,77 @@ class DirectoryWalker:
 
         if self.__root_node:
             self.__walk_recursively(self.__root_node)
+
+
+class TreeFormatter:
+    """Formats a DirectoryNode tree as flat relative paths or a visual tree."""
+
+    _BRANCH: str = "├── "
+    _LAST_BRANCH: str = "└── "
+    _VERTICAL: str = "│   "
+    _EMPTY: str = "    "
+
+    @classmethod
+    def __format_dir_label(cls, name: str) -> str:
+        if name == "/":
+            return "/"
+        return f"{name.rstrip('/')}/"
+
+    @classmethod
+    def collect_relative_paths(
+        cls, root_node: Optional[DirectoryNode], root_dir: str
+    ) -> List[str]:
+        if root_node is None:
+            return []
+
+        paths: List[str] = []
+
+        def visit(node: DirectoryNode) -> None:
+            if node.is_file:
+                rel_path: str = os.path.relpath(node.path, root_dir)
+                paths.append(Path(rel_path).as_posix())
+                return
+
+            for child in (node.sub_items or []):
+                visit(child)
+
+        visit(root_node)
+        return paths
+
+    @classmethod
+    def format_flat(
+        cls, root_node: Optional[DirectoryNode], root_dir: str
+    ) -> str:
+        return "\n".join(cls.collect_relative_paths(root_node, root_dir))
+
+    @classmethod
+    def format_tree(cls, root_node: Optional[DirectoryNode]) -> str:
+        if root_node is None:
+            return ""
+
+        if root_node.is_file:
+            return root_node.name
+
+        lines: List[str] = [cls.__format_dir_label(root_node.name)]
+
+        def render_children(children: Sequence[DirectoryNode], prefix: str) -> None:
+            total: int = len(children)
+            for index, child in enumerate(children):
+                is_last: bool = index == total - 1
+                connector: str = cls._LAST_BRANCH if is_last else cls._BRANCH
+                label: str = (
+                    child.name if child.is_file else cls.__format_dir_label(child.name)
+                )
+                lines.append(f"{prefix}{connector}{label}")
+
+                if not child.is_file and child.sub_items:
+                    next_prefix: str = prefix + (
+                        cls._EMPTY if is_last else cls._VERTICAL
+                    )
+                    render_children(child.sub_items, next_prefix)
+
+        render_children(root_node.sub_items or [], "")
+        return "\n".join(lines)
 
 
 class ExportWriter:
@@ -311,11 +417,79 @@ class ProjectSourceExporter:
 
         return self.__matches_extension(path, self.__allowed_extensions)
 
+    def __configure_filters(
+        self,
+        allowed_extensions: Optional[Sequence[str]] = None,
+        exclude_extensions: Optional[Sequence[str]] = None,
+        exclude_files: Optional[List[str]] = None,
+        exclude_folders: Optional[List[str]] = None,
+        exclude_from_files: Optional[Sequence[Union[str, Path]]] = None,
+    ) -> None:
+        if exclude_from_files is not None and isinstance(exclude_from_files, (str, Path)):
+            raise TypeError(
+                "'exclude_from_files' must be a sequence of paths, not a single path"
+            )
+
+        self.__allowed_extensions = self.__normalize_extensions(allowed_extensions)
+        self.__exclude_extensions = self.__normalize_extensions(exclude_extensions)
+        self.__exclude_files = exclude_files
+        self.__exclude_folders = exclude_folders
+        self.__ignore_matcher = (
+            IgnoreRuleMatcher.from_files(exclude_from_files)
+            if exclude_from_files
+            else None
+        )
+
     def __handle_node(self, node: DirectoryNode) -> None:
         if node.is_file:
             ExportWriter.append_formatted_data_to_file(
                 self.__output_file, self.__root_dir, node.path
             )
+
+    def collect_tree(
+        self,
+        allowed_extensions: Optional[Sequence[str]] = None,
+        exclude_extensions: Optional[Sequence[str]] = None,
+        exclude_files: Optional[List[str]] = None,
+        exclude_folders: Optional[List[str]] = None,
+        exclude_from_files: Optional[Sequence[Union[str, Path]]] = None,
+    ) -> Optional[DirectoryNode]:
+        """Scan the root directory without writing output and return the pruned matched tree."""
+        self.__configure_filters(
+            allowed_extensions=allowed_extensions,
+            exclude_extensions=exclude_extensions,
+            exclude_files=exclude_files,
+            exclude_folders=exclude_folders,
+            exclude_from_files=exclude_from_files,
+        )
+
+        directory_walker: DirectoryWalker = DirectoryWalker(
+            self.__root_dir, self.__is_file_valid, self.__is_dir_valid
+        )
+        return directory_walker.build_tree(prune_empty_dirs=True)
+
+    def list_entries(
+        self,
+        allowed_extensions: Optional[Sequence[str]] = None,
+        exclude_extensions: Optional[Sequence[str]] = None,
+        exclude_files: Optional[List[str]] = None,
+        exclude_folders: Optional[List[str]] = None,
+        exclude_from_files: Optional[Sequence[Union[str, Path]]] = None,
+        as_tree: bool = False,
+    ) -> str:
+        """Return matched paths as newline-separated relative paths or a visual tree."""
+        matched_tree: Optional[DirectoryNode] = self.collect_tree(
+            allowed_extensions=allowed_extensions,
+            exclude_extensions=exclude_extensions,
+            exclude_files=exclude_files,
+            exclude_folders=exclude_folders,
+            exclude_from_files=exclude_from_files,
+        )
+
+        if as_tree:
+            return TreeFormatter.format_tree(matched_tree)
+
+        return TreeFormatter.format_flat(matched_tree, self.__root_dir)
 
     def run(
         self,
@@ -334,19 +508,12 @@ class ProjectSourceExporter:
         `exclude_from_files` accepts one or more .gitignore-style files evaluated
         in order so later files override earlier ones.
         """
-        if exclude_from_files is not None and isinstance(exclude_from_files, (str, Path)):
-            raise TypeError(
-                "'exclude_from_files' must be a sequence of paths, not a single path"
-            )
-
-        self.__allowed_extensions = self.__normalize_extensions(allowed_extensions)
-        self.__exclude_extensions = self.__normalize_extensions(exclude_extensions)
-        self.__exclude_files = exclude_files
-        self.__exclude_folders = exclude_folders
-        self.__ignore_matcher = (
-            IgnoreRuleMatcher.from_files(exclude_from_files)
-            if exclude_from_files
-            else None
+        self.__configure_filters(
+            allowed_extensions=allowed_extensions,
+            exclude_extensions=exclude_extensions,
+            exclude_files=exclude_files,
+            exclude_folders=exclude_folders,
+            exclude_from_files=exclude_from_files,
         )
 
         open(self.__output_file, "w", encoding=DEFAULT_ENCODING).close()

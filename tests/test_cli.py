@@ -27,6 +27,8 @@ def test_parse_long_flags() -> None:
             "--exclude-from-files",
             ".gitignore",
             ".dumpignore",
+            "--list-only",
+            "--tree",
         ]
     )
 
@@ -37,6 +39,8 @@ def test_parse_long_flags() -> None:
     assert args.exclude_files == ["secrets.json"]
     assert args.exclude_folders == [".git", "node_modules"]
     assert args.exclude_from_files == [".gitignore", ".dumpignore"]
+    assert args.list_only is True
+    assert args.tree is True
 
 
 def test_parse_repeated_exclude_from_files_extends_list() -> None:
@@ -65,6 +69,8 @@ def test_parse_short_flags_and_defaults() -> None:
     assert args.exclude_files is None
     assert args.exclude_folders is None
     assert args.exclude_from_files is None
+    assert args.list_only is False
+    assert args.tree is False
 
 
 def test_parse_defaults_when_no_args_provided() -> None:
@@ -78,6 +84,8 @@ def test_parse_defaults_when_no_args_provided() -> None:
     assert args.exclude_files is None
     assert args.exclude_folders is None
     assert args.exclude_from_files is None
+    assert args.list_only is False
+    assert args.tree is False
 
 
 def test_main_defaults_to_current_working_directory(
@@ -171,6 +179,87 @@ def test_main_exclude_from_multiple_files_precedence(tmp_path: Path) -> None:
     assert "KEEP_LOG" in result
     assert "DROP_LOG" not in result
     assert "DROP_TMP" not in result
+
+
+def test_main_list_only_flat_and_tree_modes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo_dir = tmp_path / "demo_repo"
+    repo_dir.mkdir()
+    (repo_dir / "main.py").write_text("x = 1\n", encoding="utf-8")
+    (repo_dir / "notes.md").write_text("# skip\n", encoding="utf-8")
+
+    pkg_dir = repo_dir / "pkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "core.py").write_text("y = 2\n", encoding="utf-8")
+
+    skipped_dir = repo_dir / "docs"
+    skipped_dir.mkdir()
+    (skipped_dir / "guide.md").write_text("# guide\n", encoding="utf-8")
+
+    output_file = tmp_path / "should_not_be_created.txt"
+
+    main(
+        [
+            "-r",
+            str(repo_dir),
+            "-o",
+            str(output_file),
+            "-e",
+            "py",
+            "--list-only",
+        ]
+    )
+    captured_flat = capsys.readouterr()
+    assert captured_flat.out == "main.py\npkg/core.py\n"
+    assert not output_file.exists()
+
+    main(
+        [
+            "-r",
+            str(repo_dir),
+            "-o",
+            str(output_file),
+            "-e",
+            "py",
+            "--list-only",
+            "--tree",
+        ]
+    )
+    captured_tree = capsys.readouterr()
+    assert captured_tree.out == (
+        "demo_repo/\n"
+        "├── main.py\n"
+        "└── pkg/\n"
+        "    └── core.py\n"
+    )
+    assert not output_file.exists()
+
+
+def test_main_list_only_tree_with_default_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    main(["--list-only", "--tree"])
+
+    captured = capsys.readouterr()
+    assert captured.out == "./\n└── app.py\n"
+    assert not (tmp_path / DEFAULT_OUTPUT_FILENAME).exists()
+
+
+def test_main_tree_without_list_only_exits_with_usage_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--tree"])
+
+    assert exc_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "--tree can only be used together with --list-only" in captured.err
 
 
 def test_main_exits_with_error_on_missing_ignore_file(
