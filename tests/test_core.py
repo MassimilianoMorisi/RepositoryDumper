@@ -5,6 +5,7 @@ import pytest
 from repository_dumper import (
     DEFAULT_ENCODING,
     DEFAULT_OUTPUT_FILENAME,
+    IgnoreRuleMatcher,
     ProjectSourceExporter,
 )
 
@@ -143,7 +144,7 @@ def test_exclude_from_gitignore_rules_and_auto_git_exclusion(tmp_path: Path) -> 
 
     output_file = tmp_path / "snapshot.txt"
     exporter = ProjectSourceExporter(str(tmp_path), str(output_file))
-    exporter.run(exclude_from_file=gitignore)
+    exporter.run(exclude_from_files=[gitignore])
 
     result = output_file.read_text(encoding="utf-8")
     assert "app.py" in result
@@ -169,7 +170,7 @@ def test_custom_ignore_file_does_not_auto_exclude_git(tmp_path: Path) -> None:
 
     output_file = tmp_path / "snapshot.txt"
     exporter = ProjectSourceExporter(str(tmp_path), str(output_file))
-    exporter.run(exclude_from_file=custom_ignore)
+    exporter.run(exclude_from_files=[custom_ignore])
 
     result = output_file.read_text(encoding="utf-8")
     assert "main.py" in result
@@ -178,7 +179,7 @@ def test_custom_ignore_file_does_not_auto_exclude_git(tmp_path: Path) -> None:
     assert f"secret.txt\n{'=' * 50}" not in result
 
 
-def test_exclude_from_file_combines_with_existing_filters(tmp_path: Path) -> None:
+def test_exclude_from_files_combines_with_existing_filters(tmp_path: Path) -> None:
     (tmp_path / "keep.py").write_text("ok = True\n", encoding="utf-8")
     (tmp_path / "skip_by_flag.py").write_text("flag\n", encoding="utf-8")
     (tmp_path / "skip_by_ignore.py").write_text("ignore\n", encoding="utf-8")
@@ -192,7 +193,7 @@ def test_exclude_from_file_combines_with_existing_filters(tmp_path: Path) -> Non
     exporter.run(
         allowed_extensions=["py"],
         exclude_files=["skip_by_flag.py"],
-        exclude_from_file=ignore_file,
+        exclude_from_files=[ignore_file],
     )
 
     result = output_file.read_text(encoding="utf-8")
@@ -202,14 +203,76 @@ def test_exclude_from_file_combines_with_existing_filters(tmp_path: Path) -> Non
     assert "readme.md" not in result
 
 
-def test_missing_or_directory_ignore_file_raises_without_creating_output(tmp_path: Path) -> None:
+def test_exclude_from_multiple_files_later_file_overrides_earlier(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "app.py").write_text("main = True\n", encoding="utf-8")
+    (tmp_path / "debug.log").write_text("debug log\n", encoding="utf-8")
+    (tmp_path / "important.log").write_text("keep important log\n", encoding="utf-8")
+    (tmp_path / "reexcluded.log").write_text("drop reexcluded log\n", encoding="utf-8")
+    (tmp_path / "temp.tmp").write_text("temp data\n", encoding="utf-8")
+
+    git_dir = tmp_path / ".git"
+    git_dir.mkdir()
+    (git_dir / "config").write_text("[core]\n", encoding="utf-8")
+
+    base_ignore = tmp_path / ".dumpignore"
+    base_ignore.write_text(
+        "*.log\n"
+        "!reexcluded.log\n",
+        encoding="utf-8",
+    )
+
+    override_ignore = tmp_path / ".gitignore"
+    override_ignore.write_text(
+        "!important.log\n"
+        "reexcluded.log\n"
+        "*.tmp\n",
+        encoding="utf-8",
+    )
+
+    output_file = tmp_path / "snapshot.txt"
+    exporter = ProjectSourceExporter(str(tmp_path), str(output_file))
+    exporter.run(exclude_from_files=[base_ignore, override_ignore])
+
+    result = output_file.read_text(encoding="utf-8")
+    assert "main = True" in result
+    assert "keep important log" in result
+    assert "debug log" not in result
+    assert "drop reexcluded log" not in result
+    assert "temp data" not in result
+    assert "[core]" not in result
+
+
+def test_ignore_rule_matcher_from_file_helper(tmp_path: Path) -> None:
+    ignore_file = tmp_path / ".gitignore"
+    ignore_file.write_text("*.log\n", encoding="utf-8")
+
+    matcher = IgnoreRuleMatcher.from_file(ignore_file)
+    assert matcher.is_ignored("app.log", is_dir=False) is True
+    assert matcher.is_ignored("app.py", is_dir=False) is False
+    assert matcher.is_ignored(".git", is_dir=True) is True
+
+
+def test_missing_or_invalid_ignore_files_raise_without_creating_output(
+    tmp_path: Path,
+) -> None:
+    valid_ignore = tmp_path / ".dumpignore"
+    valid_ignore.write_text("*.log\n", encoding="utf-8")
+
     output_file = tmp_path / "snapshot.txt"
     exporter = ProjectSourceExporter(str(tmp_path), str(output_file))
 
     with pytest.raises(FileNotFoundError, match="Ignore file not found"):
-        exporter.run(exclude_from_file=tmp_path / "does_not_exist.gitignore")
+        exporter.run(
+            exclude_from_files=[valid_ignore, tmp_path / "does_not_exist.gitignore"]
+        )
     assert not output_file.exists()
 
     with pytest.raises(IsADirectoryError, match="is a directory"):
-        exporter.run(exclude_from_file=tmp_path)
+        exporter.run(exclude_from_files=[tmp_path])
+    assert not output_file.exists()
+
+    with pytest.raises(TypeError, match="sequence of paths"):
+        exporter.run(exclude_from_files=str(valid_ignore))  # type: ignore[arg-type]
     assert not output_file.exists()
