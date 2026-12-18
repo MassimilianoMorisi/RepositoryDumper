@@ -13,6 +13,7 @@ It recursively scans a project directory and writes all source files into one ou
 - Exclusion of specific extensions, files, and folders
 - Multiple `.gitignore`-style exclusion files with ordered override precedence (automatic `.git/` exclusion when `.gitignore` is included)
 - Dry-run preview (`--list-only`) with optional visual directory tree (`--tree`)
+- Reusable JSON configuration file (`.repo-dump.json`) with `--save-config`, `--config`, and `--no-config`
 - Structured snapshot output format
 - Lightweight CLI tool
 - Stable formatting for programmatic parsing and LLM usage
@@ -167,6 +168,48 @@ Preview matched files and folders as a visual directory tree:
 repo-dump -e py toml --exclude-from-files .gitignore --list-only --tree
 ```
 
+Save options to `./.repo-dump.json` without executing a dump:
+
+```bash
+repo-dump -e py toml --exclude-from-files .gitignore -o snapshot.txt --save-config
+```
+
+Once `.repo-dump.json` exists in the current directory, it is automatically loaded on subsequent runs and can be overridden on the fly from the CLI:
+
+```bash
+repo-dump
+repo-dump --list-only --tree
+repo-dump --no-list-only -o custom.txt
+```
+
+Use an explicit configuration file path or ignore the auto-detected config:
+
+```bash
+repo-dump --config configs/backend.json --save-config -e py
+repo-dump --config configs/backend.json
+repo-dump --no-config
+```
+
+---
+
+## Configuration File Format
+
+`.repo-dump.json` stores CLI options as a flat JSON object:
+
+```json
+{
+  "root_dir": ".",
+  "output_file": "snapshot.txt",
+  "allowed_extensions": ["py", "toml"],
+  "exclude_extensions": ["pyc"],
+  "exclude_files": ["secrets.json"],
+  "exclude_folders": [".git", "node_modules"],
+  "exclude_from_files": [".gitignore", ".dumpignore"],
+  "list_only": false,
+  "tree": false
+}
+```
+
 ---
 
 ## Output Format
@@ -236,4 +279,5 @@ python -m pytest
 * `.gitignore`-style ignore files support comments (`#`), blank lines, globs, directory patterns, root-anchored paths, and negation (`!`)
 * Multiple ignore files passed to `--exclude-from-files` are evaluated in the order provided so later files override earlier rules (matching standard `.gitignore` last-rule-wins semantics); consistent with Git, a file cannot be re-included if a parent directory has already been excluded
 * `--list-only` performs a dry run without creating or modifying the output file, and `--list-only --tree` prunes directories that contain no matched files after filtering
+* If `./.repo-dump.json` exists in the current working directory, it is loaded automatically unless `--no-config` or `--config <path>` is passed; CLI flags always take precedence over config file values, and relative paths inside the config file are resolved relative to the current working directory
 * Output is appended in a structured sequential format
