@@ -77,14 +77,38 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     args_parser.add_argument(
-        "--exclude-from-file",
-        dest="exclude_from_file",
-        action="store",
+        "--exclude-from-files",
+        dest="exclude_from_files",
+        action="extend",
         type=str,
+        nargs="+",
         required=False,
         help=(
-            "Path to a .gitignore-style file specifying patterns to exclude "
-            "(if the filename is '.gitignore', the '.git' directory is excluded automatically)"
+            "One or more paths to .gitignore-style files specifying patterns to exclude, "
+            "evaluated in order so later files override earlier ones "
+            "(if any filename is '.gitignore', the '.git' directory is excluded automatically)"
+        ),
+    )
+
+    args_parser.add_argument(
+        "--list-only",
+        dest="list_only",
+        action="store_true",
+        default=False,
+        help=(
+            "Print matched file paths to stdout without generating or modifying "
+            "the output file"
+        ),
+    )
+
+    args_parser.add_argument(
+        "--tree",
+        dest="tree",
+        action="store_true",
+        default=False,
+        help=(
+            "Display matched files and folders as a visual tree "
+            "(sub-option of --list-only)"
         ),
     )
 
@@ -95,18 +119,33 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args_parser: argparse.ArgumentParser = build_parser()
     args: argparse.Namespace = args_parser.parse_args(argv)
 
+    if args.tree and not args.list_only:
+        args_parser.error("--tree can only be used together with --list-only")
+
     project_source_exporter: ProjectSourceExporter = ProjectSourceExporter(
         args.root_dir, args.output_file
     )
 
     try:
-        project_source_exporter.run(
-            allowed_extensions=args.allowed_extensions,
-            exclude_extensions=args.exclude_extensions,
-            exclude_files=args.exclude_files,
-            exclude_folders=args.exclude_folders,
-            exclude_from_file=args.exclude_from_file,
-        )
+        if args.list_only:
+            listing: str = project_source_exporter.list_entries(
+                allowed_extensions=args.allowed_extensions,
+                exclude_extensions=args.exclude_extensions,
+                exclude_files=args.exclude_files,
+                exclude_folders=args.exclude_folders,
+                exclude_from_files=args.exclude_from_files,
+                as_tree=args.tree,
+            )
+            if listing:
+                print(listing)
+        else:
+            project_source_exporter.run(
+                allowed_extensions=args.allowed_extensions,
+                exclude_extensions=args.exclude_extensions,
+                exclude_files=args.exclude_files,
+                exclude_folders=args.exclude_folders,
+                exclude_from_files=args.exclude_from_files,
+            )
     except (FileNotFoundError, IsADirectoryError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
