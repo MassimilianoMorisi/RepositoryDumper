@@ -12,6 +12,7 @@ It recursively scans a project directory and writes all source files into one ou
 - File filtering by allowed extensions
 - Exclusion of specific extensions, files, and folders
 - Multiple `.gitignore`-style exclusion files with ordered override precedence (automatic `.git/` exclusion when `.gitignore` is included)
+- Dry-run preview (`--list-only`) with optional visual directory tree (`--tree`)
 - Structured snapshot output format
 - Lightweight CLI tool
 - Stable formatting for programmatic parsing and LLM usage
@@ -154,6 +155,18 @@ Combine multiple ignore files (evaluated in order, so later files override earli
 repo-dump -e py toml --exclude-from-files .gitignore .dumpignore -o snapshot.txt
 ```
 
+Preview which files will be included without creating or modifying the output file:
+
+```bash
+repo-dump -e py toml --exclude-from-files .gitignore --list-only
+```
+
+Preview matched files and folders as a visual directory tree:
+
+```bash
+repo-dump -e py toml --exclude-from-files .gitignore --list-only --tree
+```
+
 ---
 
 ## Output Format
@@ -215,11 +228,12 @@ python -m pytest
 ## Technical Notes
 
 * Files are read using UTF-8 encoding
-* Binary or unreadable files are skipped safely
+* Binary or unreadable files are skipped safely during dump generation
 * Directory traversal is recursive and deterministic
 * When `-r` / `--root-dir` is omitted, the current working directory (`.`) is scanned by default
 * When `-o` / `--output-file` is omitted, the dump is written to `<root_dir>/repo_dump.txt` and automatically excluded from being dumped into itself
 * Extension filters (`-e` / `--allowed-extensions`, `--exclude-extensions`) are case-insensitive and accept dotless extensions (e.g., `py java`) as well as dot-prefixed ones (e.g., `.py .java`)
 * `.gitignore`-style ignore files support comments (`#`), blank lines, globs, directory patterns, root-anchored paths, and negation (`!`)
 * Multiple ignore files passed to `--exclude-from-files` are evaluated in the order provided so later files override earlier rules (matching standard `.gitignore` last-rule-wins semantics); consistent with Git, a file cannot be re-included if a parent directory has already been excluded
+* `--list-only` performs a dry run without creating or modifying the output file, and `--list-only --tree` prunes directories that contain no matched files after filtering
 * Output is appended in a structured sequential format
