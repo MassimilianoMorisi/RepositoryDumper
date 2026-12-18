@@ -3,6 +3,7 @@ from typing import Optional, Sequence
 import argparse
 import sys
 
+from repository_dumper import __version__
 from repository_dumper.config import DEFAULT_CONFIG_FILENAME, DumpConfig
 from repository_dumper.core import DEFAULT_OUTPUT_FILENAME, ProjectSourceExporter
 
@@ -14,6 +15,14 @@ def build_parser() -> argparse.ArgumentParser:
             "and writes them into a single text file with file paths as headers"
         ),
         add_help=True,
+    )
+
+    args_parser.add_argument(
+        "-v",
+        "--version",
+        action="version",
+        version=f"repo-dump {__version__}",
+        help="Show program's version number and exit",
     )
 
     args_parser.add_argument(
